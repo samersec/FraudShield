@@ -1,0 +1,116 @@
+
+services:
+  namenode:
+    image: bde2020/hadoop-namenode:2.0.0-hadoop2.7.4-java8
+    hostname: namenode
+    environment:
+      CLUSTER_NAME: fraudshield
+    env_file: ./hadoop-hive.env
+    ports:
+      - "9870:50070"
+      - "8020:8020"
+    volumes:
+      - namenode:/hadoop/dfs/name
+      - ./data:/data
+
+  datanode:
+    image: bde2020/hadoop-datanode:2.0.0-hadoop2.7.4-java8
+    hostname: datanode
+    env_file: ./hadoop-hive.env
+    environment:
+      SERVICE_PRECONDITION: "namenode:50070"
+    depends_on:
+      - namenode
+    volumes:
+      - datanode:/hadoop/dfs/data
+
+  hive-metastore-postgresql:
+    image: bde2020/hive-metastore-postgresql:2.3.0
+
+  hive-metastore:
+    image: bde2020/hive:2.3.2-postgresql-metastore
+    env_file: ./hadoop-hive.env
+    command: /opt/hive/bin/hive --service metastore
+    environment:
+      SERVICE_PRECONDITION: "namenode:50070 datanode:50075 hive-metastore-postgresql:5432"
+    depends_on:
+      - namenode
+      - datanode
+      - hive-metastore-postgresql
+    ports:
+      - "9083:9083"
+
+  hive-server:
+    image: bde2020/hive:2.3.2-postgresql-metastore
+    env_file: ./hadoop-hive.env
+    environment:
+      HIVE_CORE_CONF_javax_jdo_option_ConnectionURL: "jdbc:postgresql://hive-metastore/metastore"
+      SERVICE_PRECONDITION: "hive-metastore:9083"
+    depends_on:
+      - hive-metastore
+    ports:
+      - "10000:10000"
+    volumes:
+      - ./data:/data
+      - ./work:/work
+
+  # Client Pig + Beeline
+  tools:
+    image: bde2020/hive:2.3.2-postgresql-metastore
+    env_file: ./hadoop-hive.env
+    command: tail -f /dev/null
+    environment:
+      HADOOP_HOME: /opt/hadoop-2.7.4
+      PIG_HOME: /opt/pig
+      PIG_HEAPSIZE: "2048"
+    depends_on:
+      - namenode
+      - datanode
+    volumes:
+      - ./data:/data
+      - ./work:/work
+      - ./tools/pig:/opt/pig
+
+  # Spark SQL + Spark MLlib
+  spark:
+    image: apache/spark:3.5.1
+    user: root
+    command: tail -f /dev/null
+    depends_on:
+      - namenode
+      - datanode
+      - hive-metastore
+    environment:
+      HADOOP_CONF_DIR: /etc/hadoop-conf
+    volumes:
+      - ./spark-conf:/opt/spark/conf
+      - ./spark-conf:/etc/hadoop-conf
+      - ./data:/data
+      - ./work:/work
+    ports:
+      - "8501:8501"
+
+  # Kafka - démarrage avec --profile streaming
+  kafka:
+    image: apache/kafka:3.8.0
+    profiles:
+      - streaming
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+    ports:
+      - "9092:9092"
+    volumes:
+      - ./data:/data
+
+volumes:
+  namenode:
+  datanode:
